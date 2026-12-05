@@ -10,6 +10,8 @@ rmSync("dist", { recursive: true, force: true });
 const common = { bundle: true, platform: "node", format: "esm", target: "node20", packages: "external", logLevel: "warning" };
 await build({ ...common, entryPoints: ["src/cli.ts"], outfile: "dist/cli.js", banner: { js: "" } });
 await build({ ...common, entryPoints: ["src/index.ts"], outfile: "dist/index.js" });
+// Framework kits, one file each, so an app only loads the framework it imports.
+for (const k of ["ai", "langchain", "openai-agents"]) await build({ ...common, entryPoints: [`src/kits/${k}.ts`], outfile: `dist/kits/${k}.js` });
 
 // Type declarations for SDK users.
 execSync("npx tsc -p tsconfig.json", { stdio: "inherit" });

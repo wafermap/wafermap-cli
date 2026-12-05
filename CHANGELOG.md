@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (5 Dec 2026)
+
+**Agent framework kits: `@wafermapxyz/cli/ai`, `@wafermapxyz/cli/langchain`, `@wafermapxyz/cli/openai-agents`.**
+
+- `wafermapTools()` returns Wafermap's tools in the shape each framework expects: Vercel AI SDK tool objects, LangChain `tool()`s, OpenAI Agents SDK `tool()`s. One shared set of specs, so all three behave the same.
+- With no options they open the CLI's own wallet (keystore, caps from `wafermap limits`, spend log read by `wafermap history`). Pass `wallet` for your own `Wafermap` instance, `approve` to confirm each payment, `allowSwaps` to let the agent swap within the per-swap cap, `onMedia` to receive images and audio kept out of the model's context.
+- Refusals come back to the model as `{ error: { code, message } }` instead of throwing. Input is validated against the same zod schema in every kit.
+- `ai`, `@langchain/core` and `@openai/agents` are optional peer dependencies: install only the one you use. The CLI, SDK and MCP server are unchanged.
+
 ## Skill (25 Nov 2026)
 
 - `npx skills add wafermap/wafermap-cli` installs the `wafermap` skill on its own; the same file is served at https://wafermap.xyz/skill.md. The skill now says how to add the two MCP servers in Claude Code, Codex and Cursor when they are missing, and that `wafermap resources` reads the catalog without a wallet.

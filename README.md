@@ -125,6 +125,33 @@ await wm.swap(quote);
 
 Pass `approve: (a) => boolean` to confirm each payment or swap yourself, and `ledger` to persist spending for the daily cap. Lower level: `x402fetch(url, init, { signer })` pays any x402 v1 or v2 endpoint.
 
+## Agent framework kits
+
+The same wallet, caps and receipts as the CLI and the MCP server, as tools for the Vercel AI SDK, LangChain and the OpenAI Agents SDK. With no options, a kit opens the CLI's own wallet: the key from `~/.wafermap/keystore.json` (password from `WAFERMAP_PASSWORD` or `wafermap keychain on`), the caps from `wafermap limits`, and every payment written to the log that `wafermap history` reads. Or pass `wallet: new Wafermap({ ... })`.
+
+```ts
+// Vercel AI SDK (npm i ai)
+import { generateText, stepCountIs } from "ai";
+import { wafermapTools } from "@wafermapxyz/cli/ai";
+await generateText({ model, tools: wafermapTools(), stopWhen: stepCountIs(5), prompt: "Due diligence on 0x… on Robinhood Chain" });
+
+// LangChain (npm i @langchain/core langchain)
+import { createAgent } from "langchain";
+import { wafermapTools } from "@wafermapxyz/cli/langchain";
+const agent = createAgent({ model, tools: wafermapTools() });
+
+// OpenAI Agents SDK (npm i @openai/agents)
+import { Agent, run } from "@openai/agents";
+import { wafermapTools } from "@wafermapxyz/cli/openai-agents";
+await run(new Agent({ name: "Analyst", instructions: "Use Wafermap for market data.", tools: wafermapTools() }), "What does Polymarket say about the Fed?");
+```
+
+Tools: `wafermap_wallet`, `wafermap_resources`, `wafermap_call`, `wafermap_discover`, `wafermap_pay`, `wafermap_swap_quote`, plus `wafermap_history` for the local wallet and `wafermap_swap` only with `allowSwaps: true` (the local wallet follows `wafermap limits --mcp-swaps`).
+
+- Every payment passes the per-payment and daily caps before anything is signed, and is booked before it leaves the machine. `approve: (a) => boolean` confirms each one yourself.
+- A refused call (a cap, a declined approval, a failed call) comes back to the model as `{ error: { code, message } }`, so the agent can read it and change course instead of crashing.
+- Paid results carry the receipt (`network`, `amountUsd`, `payer`, `tx`). Images and audio are left out of the model's context; `onMedia` receives them.
+
 ## $WAFERMAP holder discount
 
 A wallet that holds at least 100,000 $WAFERMAP on Robinhood Chain pays 50% less for Wafermap's own resources when it pays on an EVM network (Robinhood Chain, Base, Arbitrum, Polygon, Arc, Soneium). Nothing to set up: `wafermap call` names the wallet to Wafermap and the quote comes back discounted; the server re-checks the balance of the wallet that signs. Marketplace listings and Solana payments keep the regular price. Check a wallet: https://wafermap.xyz/api/holder?address=0x…, or run `wafermap holder`.
