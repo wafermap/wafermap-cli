@@ -42,7 +42,7 @@ async function server({ maxTimeoutSeconds = 60, quoteHang = false, payHang = fal
 
 function wallet(baseUrl, extra = {}) {
   const log = [];
-  const wm = new Wafermap({ privateKey: generatePrivateKey(), baseUrl, network: "base", limits: { perPayment: 0.1, perDay: 1 }, ledger: { entries: () => log, record: (e) => void log.push(e) }, ...extra });
+  const wm = new Wafermap({ privateKey: generatePrivateKey(), baseUrl, network: "base", limits: { perPayment: 0.1, perDay: 1 }, ledger: { entries: () => log, record: (e) => void log.push(e) }, allowPrivateHosts: true, ...extra });
   return { wm, log };
 }
 

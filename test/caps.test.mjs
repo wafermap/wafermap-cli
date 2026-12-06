@@ -54,7 +54,7 @@ async function mockServer({ price = "50000", mode = "ok", inputError = false, ma
 
 function wallet(baseUrl, limits = {}, extra = {}) {
   const log = [];
-  const wm = new Wafermap({ privateKey: generatePrivateKey(), baseUrl, network: "base", limits: { perPayment: 0.1, perDay: 1, ...limits }, ledger: { entries: () => log, record: (e) => void log.push(e) }, ...extra });
+  const wm = new Wafermap({ privateKey: generatePrivateKey(), baseUrl, network: "base", limits: { perPayment: 0.1, perDay: 1, ...limits }, ledger: { entries: () => log, record: (e) => void log.push(e) }, allowPrivateHosts: true, ...extra });
   return { wm, log };
 }
 

@@ -14,6 +14,7 @@ import { TOKENS, executeSwap, quoteSwap, resolveToken, type Net as SwapNet, type
 import { checkSolanaPayment, latestBlockhash, latestBlockhashInfo, solanaBalances, solanaKeyFromEvm, type SolanaPayer } from "../shared/solana";
 import { CHAIN_KEYS, PAY_CHAINS, PERMIT2, WAFERMAP_TOKEN, x402fetch, X402Error, type ChainKey, type ChainReader, type Requirement, type Signed } from "../shared/x402client";
 import { PASS_HEADER, decodePass, encodePass, makePass } from "../shared/pass";
+import { assertPublicHttps, publicOnlyFetch } from "./netguard";
 
 /** A payment network. Swaps run on Robinhood Chain and Base only. */
 export type Net = ChainKey;
@@ -81,6 +82,9 @@ export type WafermapOptions = {
   /** Where the $WAFERMAP price comes from when paying in $WAFERMAP (default: GeckoTerminal, read by this client).
    *  The signed amount is valued at this price and refused when it is worth more than the quote states. */
   tokenPriceUsd?: () => Promise<number>;
+  /** Let `pay()` reach http, localhost and private-network URLs (and follow redirects there). Off by default,
+   *  because the URL usually comes from a model; turn it on only to test your own x402 server locally. */
+  allowPrivateHosts?: boolean;
 };
 
 export class WafermapError extends Error {
@@ -232,6 +236,7 @@ export class Wafermap {
   /** fetch with this wallet's time limit: a server that never answers cannot hold a call forever. */
   readonly fetch: typeof fetch;
   private readonly tokenPriceUsd?: () => Promise<number>;
+  private readonly allowPrivateHosts: boolean;
 
   constructor(o: WafermapOptions) {
     const account = o.account ?? (o.privateKey ? privateKeyToAccount(o.privateKey) : null);
@@ -246,6 +251,7 @@ export class Wafermap {
     this.rpc = o.rpc ?? {};
     this.timeoutMs = o.timeoutMs && o.timeoutMs > 0 ? o.timeoutMs : DEFAULT_TIMEOUT_MS;
     this.tokenPriceUsd = o.tokenPriceUsd;
+    this.allowPrivateHosts = o.allowPrivateHosts === true;
     this.fetch = (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(this.timeoutMs) });
     const sol = o.solana ?? (o.privateKey ? solanaKeyFromEvm(o.privateKey) : null);
     const solRpc = this.rpc.solana ?? `${this.baseUrl}/api/solana`;
@@ -343,7 +349,7 @@ export class Wafermap {
     };
   }
 
-  private async paidFetch(kind: "resource" | "service", what: string, url: string, init: RequestInit, network?: Net, payIn?: "wafermap", meter?: boolean) {
+  private async paidFetch(kind: "resource" | "service", what: string, url: string, init: RequestInit, network?: Net, payIn?: "wafermap", meter?: boolean, fetchImpl?: typeof fetch) {
     let id: string | null = null;
     let release: (() => void) | null = null;
     const unlock = () => {
@@ -355,7 +361,7 @@ export class Wafermap {
         signer: this.account as any,
         solana: this.solana ?? undefined,
         prefer: this.prefer(network),
-        fetch: this.fetch,
+        fetch: fetchImpl ?? this.fetch,
         payIn,
         meter,
         reader: meter ? this.reader() : undefined,
@@ -463,6 +469,9 @@ export class Wafermap {
   }
 
   async call(id: string, input: Record<string, unknown> = {}, o: { network?: Net; payIn?: "stablecoin" | "wafermap"; onDelta?: (text: string) => void; metered?: boolean } = {}) {
+    // The id becomes part of the request path, so `x/../m/seller` or `./m/seller` would slip past the
+    // marketplace checks below once fetch() normalises the URL. Only plain slug segments are accepted.
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(id)) throw new WafermapError("bad_resource", `Not a resource id: ${JSON.stringify(String(id).slice(0, 100))}. Ids are letters, digits, - and _, with / only between parts (e.g. market-brief, m/seller-listing).`);
     const inToken = o.payIn === "wafermap";
     if (o.metered && inToken) throw new WafermapError("bad_options", "A metered call is paid in USDC; it cannot also be paid in $WAFERMAP.");
     // LLMs stream when asked (Accept: text/event-stream); the server settles only after the last piece. Free calls
@@ -532,9 +541,11 @@ export class Wafermap {
     const qs = method === "GET" && o.input && Object.keys(o.input).length ? new URLSearchParams(Object.entries(o.input).map(([k, v]) => [k, String(v)])).toString() : "";
     const target = qs ? `${url}${url.includes("?") ? "&" : "?"}${qs}` : url;
     const init: RequestInit = method === "GET" ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(o.input ?? {}) };
-    const u = new URL(url);
+    const fail = (m: string) => new WafermapError("blocked_url", m);
+    const u = this.allowPrivateHosts ? new URL(url) : await assertPublicHttps(url, fail);
     const what = `${u.host}${u.pathname}`;
-    const { res, paid, id } = await this.paidFetch("service", what, target, init, o.network);
+    const guarded = this.allowPrivateHosts ? undefined : publicOnlyFetch(this.fetch, fail);
+    const { res, paid, id } = await this.paidFetch("service", what, target, init, o.network, undefined, undefined, guarded);
     if (paid && id) this.outcome(id, "service", what, paid, res.status === 402 ? "refused" : res.ok ? "ok" : "failed", paid.tx);
     const type = res.headers.get("content-type") ?? "";
     const signed = paid?.auth ?? (paid ? {} : null);
