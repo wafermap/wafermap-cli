@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (6 Dec 2026)
+
+**Tool-boundary fixes from a security report.** Thanks to the reviewer who sent it to security@wafermap.xyz.
+
+- `Wafermap.call()` accepts only plain resource ids (letters, digits, `-`, `_`, with `/` between parts). Ids such as `x/../m/seller` or `./m/seller` used to be normalised by `fetch()` after the marketplace checks ran; they are now refused with `bad_resource` before any request.
+- `Wafermap.pay()`, and so `wafermap_pay` in the MCP server and the framework kits, only reaches public https hosts. Loopback, private and link-local addresses (including the cloud metadata address 169.254.169.254), `.localhost` / `.local` / `.internal` names, names that resolve to such addresses, and URLs with credentials are refused with `blocked_url`. Redirects are followed one hop at a time and each hop is checked again; payment headers are not carried to another origin.
+- New `allowPrivateHosts` option on `Wafermap` for testing your own x402 server on localhost. Off by default.
+
 ## 0.5.0 (5 Dec 2026)
 
 **Agent framework kits: `@wafermapxyz/cli/ai`, `@wafermapxyz/cli/langchain`, `@wafermapxyz/cli/openai-agents`.**
