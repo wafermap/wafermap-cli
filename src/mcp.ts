@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { WafermapError, mergeLog, type Approval } from "./core.js";
+import { checkBeforeTrade } from "./check.js";
 import { BACKEND_NAME, backend, keychainGet } from "./keychain.js";
 import { openWallet } from "./local.js";
 import { config, spendLog } from "./store.js";
@@ -131,6 +132,21 @@ export async function runMcp() {
         return failure(e);
       }
     },
+  );
+
+  server.registerTool(
+    "wafermap_check_before_trade",
+    {
+      title: "Check a token before a trade",
+      description: "Before buying or selling a token, pay for one Wafermap check of it (about $0.02, within the caps) and get a verdict: go, caution, stop or unknown, with the reason and a receipt. A tokenized stock ticker gets its DEX price against Chainlink; a 0x token address gets due diligence under rule dd-1.",
+      inputSchema: {
+        symbol: z.string().optional().describe("Tokenized stock ticker on Robinhood Chain, e.g. NVDA."),
+        token: z.string().optional().describe("Token contract address (0x…), when it is not a tokenized stock."),
+        chain: z.enum(["robinhood", "base"]).optional().describe("Where the token lives: robinhood (default) or base."),
+        network: NET,
+      },
+    },
+    async ({ symbol, token, chain, network }) => text(await checkBeforeTrade(wm, { symbol, token, chain, payNetwork: network })),
   );
 
   server.registerTool(

@@ -45,7 +45,7 @@ function wallet(baseUrl, limits = {}) {
 test("specs: swaps and history only when asked for", () => {
   const { wm } = wallet("http://127.0.0.1:1");
   const names = (o) => wafermapToolSpecs(wm, o).map((s) => s.name);
-  assert.deepEqual(names(), ["wafermap_wallet", "wafermap_resources", "wafermap_call", "wafermap_discover", "wafermap_pay", "wafermap_swap_quote"]);
+  assert.deepEqual(names(), ["wafermap_wallet", "wafermap_resources", "wafermap_call", "wafermap_check_before_trade", "wafermap_discover", "wafermap_pay", "wafermap_swap_quote"]);
   assert.ok(names({ allowSwaps: true }).includes("wafermap_swap"));
   assert.ok(names({ history: () => [] }).includes("wafermap_history"));
 });

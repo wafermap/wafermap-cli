@@ -125,6 +125,28 @@ await wm.swap(quote);
 
 Pass `approve: (a) => boolean` to confirm each payment or swap yourself, and `ledger` to persist spending for the daily cap. Lower level: `x402fetch(url, init, { signer })` pays any x402 v1 or v2 endpoint.
 
+## Check before a trade
+
+One paid check before your agent buys or sells, with a verdict worked out in code you can read (not by a model). It is the check [Omen](https://omenagent.com) pays for before each BUY or SELL call.
+
+```ts
+import { Wafermap, checkBeforeTrade } from "@wafermapxyz/cli";
+
+const wm = new Wafermap({ privateKey: process.env.AGENT_KEY as `0x${string}`, limits: { perPayment: 0.02, perDay: 0.5 } });
+
+const c = await checkBeforeTrade(wm, { symbol: "NVDA" });   // tokenized stock: DEX price vs Chainlink
+// or: checkBeforeTrade(wm, { token: "0x…", chain: "robinhood" })  // any token: due diligence, rule dd-1
+if (c.verdict === "stop") return;
+console.log(c.verdict, c.why, c.receipt?.tx);
+```
+
+| Input | Resource paid ($0.02) | Verdict |
+| --- | --- | --- |
+| `symbol` | `stock-signal` | `go` when the DEX vs Chainlink gap is within `maxPremiumPct` (default 1%), else `caution`; `unknown` with no premium |
+| `token` | `token-due-diligence` | dd-1 `looks normal` → `go`, `caution` → `caution`, `high risk` → `stop`, `insufficient data` → `unknown` |
+
+It never throws: a check that could not run (cap reached, no funds, bad input) returns `ok: false`, verdict `unknown` and the reason, and a failed call is not charged. What each verdict means for the trade is your agent's call. The same check is the `wafermap_check_before_trade` tool in the MCP server and in every framework kit.
+
 ## Agent framework kits
 
 The same wallet, caps and receipts as the CLI and the MCP server, as tools for the Vercel AI SDK, LangChain and the OpenAI Agents SDK. With no options, a kit opens the CLI's own wallet: the key from `~/.wafermap/keystore.json` (password from `WAFERMAP_PASSWORD` or `wafermap keychain on`), the caps from `wafermap limits`, and every payment written to the log that `wafermap history` reads. Or pass `wallet: new Wafermap({ ... })`.

@@ -4,6 +4,7 @@
 // payment before it leaves the machine.
 import { z } from "zod";
 import { Wafermap, WafermapError, mergeLog, type Approval, type SpendEntry } from "../core.js";
+import { checkBeforeTrade } from "../check.js";
 import { keychainGet } from "../keychain.js";
 import { openWallet } from "../local.js";
 import { config, spendLog } from "../store.js";
@@ -98,6 +99,17 @@ export function wafermapToolSpecs(wm: Wafermap, o: KitOptions = {}): ToolSpec[] 
         metered: z.boolean().optional().describe("LLM resources only: sign a ceiling and pay only the tokens used (USDC on base, arbitrum or polygon)."),
       }),
       ({ resource, input, network, metered }) => wm.call(resource, input ?? {}, { network, metered }),
+    ),
+    spec(
+      "wafermap_check_before_trade",
+      "Before buying or selling a token, pay for one Wafermap check of it and get a verdict: go, caution, stop or unknown. A tokenized stock ticker gets its DEX price against Chainlink; a token address gets due diligence under rule dd-1. Costs about $0.02, within the caps; the answer has the reason and a receipt.",
+      z.object({
+        symbol: z.string().optional().describe("Tokenized stock ticker on Robinhood Chain, e.g. NVDA."),
+        token: z.string().optional().describe("Token contract address, when it is not a tokenized stock."),
+        chain: z.enum(["robinhood", "base"]).optional().describe("Where the token lives: robinhood (default) or base."),
+        network: net(),
+      }),
+      ({ symbol, token, chain, network }) => checkBeforeTrade(wm, { symbol, token, chain, payNetwork: network }),
     ),
     spec(
       "wafermap_discover",

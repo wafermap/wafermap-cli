@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 (11 Dec 2026)
+
+**`checkBeforeTrade()`: one paid check before an agent trades.**
+
+- `checkBeforeTrade(wallet, { symbol })` pays for `stock-signal` (DEX price vs Chainlink) and `checkBeforeTrade(wallet, { token, chain })` pays for `token-due-diligence` (rule dd-1). Both return `go`, `caution`, `stop` or `unknown`, worked out in code from the answer, with the reason and the receipt.
+- Never throws: a check that cannot run returns `ok: false` and verdict `unknown` with the reason. Payments go through the same caps and spend log as every other call.
+- New tool `wafermap_check_before_trade` in the MCP server and in the Vercel AI SDK, LangChain and OpenAI Agents SDK kits.
+
 ## 0.5.1 (6 Dec 2026)
 
 **Tool-boundary fixes from a security report.** Thanks to the reviewer who sent it to security@wafermap.xyz.
