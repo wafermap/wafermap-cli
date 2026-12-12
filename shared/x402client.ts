@@ -51,6 +51,8 @@ export type Requirement = {
   gasless?: boolean;
   /** Metered quotes only: an EIP-2612 permit for exactly the ceiling will be signed too (read before approve). */
   permit?: boolean;
+  /** Metered quotes only: the server's eip2612GasSponsoring declaration, echoed back with the permit. */
+  sponsoring?: Record<string, any>;
   /** $WAFERMAP payments only: the token amount signed (base units, 18 decimals) and who may spend it. */
   token?: { amount: string; spender: Hex };
 };
@@ -133,8 +135,10 @@ export async function signUptoPayment(signer: Signer, req: Requirement, resource
   } catch (e: any) {
     throw new X402Error("sign_rejected", e?.shortMessage ?? e?.message ?? "Signature rejected.");
   }
-  // Echo every extension the server declared (as the reference client does), with ours merged over its info.
-  let extensions: Record<string, any> | undefined = opts.extensions && Object.keys(opts.extensions).length ? { ...opts.extensions } : undefined;
+  // Echo the sponsoring extension the server declared (as the reference client does), with ours merged over its
+  // info. Taken from the quote itself when the caller passes nothing (Acorn F26).
+  const given = opts.extensions ?? (req.sponsoring ? { eip2612GasSponsoring: req.sponsoring } : undefined);
+  let extensions: Record<string, any> | undefined = given && Object.keys(given).length ? { ...given } : undefined;
   if (opts.gasless && plan) {
     const pn = plan.nonce;
     let ps: Hex;
@@ -209,7 +213,8 @@ function tokenOption(r: any): TokenRequirement | undefined {
   const same = (a: unknown, b: string) => String(a ?? "").toLowerCase() === b.toLowerCase();
   if (r?.scheme !== TOKEN_SCHEME || r.network !== "eip155:4663" || !same(r.asset, WAFERMAP_TOKEN) || !same(r.payTo, DEAD) || !same(e.permit2, PERMIT2)) return;
   if (typeof r.amount !== "string" || !/^\d{1,40}$/.test(r.amount) || typeof e.spender !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(e.spender)) return;
-  const usd = Number(e.usd);
+  // A number, or a plain decimal string; no booleans, arrays, hex or padding (Acorn F1, coercions).
+  const usd = typeof e.usd === "number" ? e.usd : typeof e.usd === "string" && /^\d+(\.\d+)?$/.test(e.usd) ? Number(e.usd) : NaN;
   if (!Number.isFinite(usd) || !(usd > 0)) return;
   const relayer = WAFERMAP_RELAYERS.find((a) => same(e.spender, a));
   if (!relayer) return;
@@ -356,8 +361,10 @@ export async function readQuote(res: Response): Promise<Quote> {
   const m = body.metered;
   const meterInfo = m && Number.isFinite(Number(m.ceilingUsd)) ? { inputPer1kTokensUsd: Number(m.inputPer1kTokensUsd), outputPer1kTokensUsd: Number(m.outputPer1kTokensUsd), ceilingUsd: Number(m.ceilingUsd), minimumUsd: Number(m.minimumUsd) } : undefined;
   const gasless = !!body.extensions?.eip2612GasSponsoring;
+  const declared = body.extensions?.eip2612GasSponsoring;
+  const sponsoring = declared && typeof declared === "object" && !Array.isArray(declared) ? declared : undefined;
   const extensions = body.extensions && typeof body.extensions === "object" && !Array.isArray(body.extensions) ? body.extensions : undefined;
-  return { version, resource: body.resource ?? null, ...(extensions ? { extensions } : {}), accepts, offered, inputError, ...(token ? { token } : {}), ...(metered.length ? { metered: metered.map((q) => ({ ...q, gasless })) } : {}), ...(meterInfo ? { meterInfo } : {}) };
+  return { version, resource: body.resource ?? null, ...(extensions ? { extensions } : {}), accepts, offered, inputError, ...(token ? { token } : {}), ...(metered.length ? { metered: metered.map((q) => ({ ...q, gasless, ...(sponsoring ? { sponsoring } : {}) })) } : {}), ...(meterInfo ? { meterInfo } : {}) };
 }
 
 /** Pick the requirement to pay: the first preferred chain that is offered. */
@@ -466,11 +473,13 @@ export async function x402fetch(
   const quote = await readQuote(first);
   // Some servers (Wafermap among them) quote even when the input is wrong; never sign for that.
   if (quote.inputError) throw new X402Error(quote.inputError.code, quote.inputError.serverCode ? `${quote.inputError.message} (${quote.inputError.serverCode})` : quote.inputError.message);
-  // The paid request never follows a redirect: the payment header goes to the origin that quoted, nowhere else.
+  // The paid request goes to the URL that quoted (a same-origin redirect was already followed to reach it) and
+  // never follows a redirect elsewhere: the payment header stays with the origin that quoted.
+  const paidUrl = first.url && new URL(first.url).origin === new URL(url).origin ? first.url : url;
   const send = (header: { name: string; value: string }) => {
     const headers = new Headers(init.headers);
     headers.set(header.name, header.value);
-    return f(url, { ...init, headers, redirect: "manual" });
+    return f(paidUrl, { ...init, headers, redirect: "manual" });
   };
   if (opts.payIn === "wafermap") {
     const t = quote.token;

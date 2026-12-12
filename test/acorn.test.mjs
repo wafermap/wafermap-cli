@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { base58 } from "@scure/base";
-import { x402fetch, readQuote, signPayment, signTokenPayment, WAFERMAP_RELAYERS, WAFERMAP_TOKEN, PERMIT2, X402Error } from "../dist/index.js";
+import { Wafermap, x402fetch, readQuote, signPayment, signTokenPayment, signUptoPayment, WAFERMAP_RELAYERS, WAFERMAP_TOKEN, PERMIT2, X402Error } from "../dist/index.js";
 
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -252,4 +252,67 @@ test("F15 the settlement header keeps only typed fields", async () => {
   };
   const r = await x402fetch("https://x.example/a", {}, { signer: account(), fetch: f });
   assert.equal(r.paid.tx, null);
+});
+
+// ---- 0.5.4: gaps found by running Acorn's own evidence tests against 0.5.3 ----
+
+test("F1 (coercions) a usd given as a boolean, an array, hex or padded text drops the $WAFERMAP option", async () => {
+  for (const usd of [true, [0.002], "0x10", " 5 "]) {
+    const q = await readQuote(quote402(tokenQuote("1000000000000000000", usd)));
+    assert.equal(q.token, undefined, JSON.stringify(usd));
+  }
+  for (const [usd, want] of [[0.002, 0.002], ["0.002", 0.002]]) {
+    const q = await readQuote(quote402(tokenQuote("1000000000000000000", usd)));
+    assert.equal(q.token?.usd, want, JSON.stringify(usd));
+  }
+});
+
+test("F26 signUptoPayment called directly echoes the server's declared sponsoring info with the permit", async () => {
+  const q = await readQuote(quote402(meteredQuote));
+  const reader = { allowance: async () => 0n, permitNonce: async () => 3n };
+  const h = await signUptoPayment(account(), q.metered[0], q.resource, { reader, gasless: true });
+  const info = unb64(h.value).extensions.eip2612GasSponsoring.info;
+  assert.equal(info.description, "gasless");
+  assert.equal(info.version, "1");
+  assert.equal(info.nonce, "3");
+});
+
+test("N2 (pay) a 402 reached through a redirect to another origin is not paid, and the paid request is not redirected", async () => {
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    seen.push({ u, sig: new Headers(init.headers).get("payment-signature") });
+    if (u.startsWith("https://1.1.1.1/")) return new Response(null, { status: 302, headers: { location: "https://8.8.8.8/pay" } });
+    return quote402({ x402Version: 2, accepts: [exactBase()] });
+  };
+  try {
+    const wm = new Wafermap({ privateKey: generatePrivateKey(), network: "base" });
+    await assert.rejects(wm.pay("https://1.1.1.1/item"), (e) => e.code === "blocked_url" && /redirected/.test(e.message));
+    assert.ok(seen.every((s) => !s.sig), "no payment header was sent anywhere");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("N2 (pay) control: a redirect within the same origin is still followed, and the payment reaches it", async () => {
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const sig = new Headers(init.headers).get("payment-signature");
+    seen.push({ u, sig });
+    if (u === "https://1.1.1.1/old") return new Response(null, { status: 307, headers: { location: "https://1.1.1.1/new" } });
+    if (!sig) return quote402({ x402Version: 2, accepts: [exactBase()] });
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const wm = new Wafermap({ privateKey: generatePrivateKey(), network: "base" });
+    const r = await wm.pay("https://1.1.1.1/old");
+    assert.equal(r.status, 200);
+    assert.ok(seen.some((s) => s.u === "https://1.1.1.1/new" && s.sig), "the payment reached the new path");
+    assert.ok(seen.every((s) => !s.sig || s.u.startsWith("https://1.1.1.1/")), "and stayed on the origin");
+  } finally {
+    globalThis.fetch = real;
+  }
 });

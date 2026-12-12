@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.4 (13 Dec 2026)
+
+**Three gaps found by running Acorn's own 168 evidence tests against 0.5.3.**
+
+- $WAFERMAP quotes: `usd` must be a number or a plain decimal string. A boolean, an array, hex or padded text drops the option (F1).
+- `signUptoPayment` called directly now echoes the server's declared `eip2612GasSponsoring` info too, not only through `x402fetch` (F26). It is now exported from the package.
+- `pay()`: a 402 reached through a redirect to another origin is refused before anything is signed, and the paid request is never redirected to another origin. Redirects within the same origin are still followed, and `x402fetch` sends the payment to the URL that quoted (N2).
+
 ## 0.5.3 (13 Dec 2026)
 
 **Fixes from the Acorn Audits (Oak Agent Kit) Sapling Review of the payment client at v0.5.1.** The review covered `shared/x402client.ts` and the files it leads into: 1 high, 3 medium, 32 low, 10 notes. Every fix below has a test in `test/acorn.test.mjs`, named by the review's finding id.

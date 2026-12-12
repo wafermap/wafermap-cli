@@ -1,2 +1,2 @@
 // Replaced at build time from package.json.
-export const VERSION = "0.5.3";
+export const VERSION = "0.5.4";

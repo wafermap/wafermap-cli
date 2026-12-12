@@ -73,13 +73,21 @@ export async function assertPublicHttps(url: string | URL, fail: (msg: string) =
 export function publicOnlyFetch(base: typeof fetch, fail: (msg: string) => Error): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     let url = String(input instanceof Request ? input.url : input);
+    const first = new URL(url).origin;
+    // A caller asking for "manual" (x402fetch does for the paid request) gets a redirect to another origin back
+    // instead of following it; redirects within the origin are still followed, header and all.
+    const manual = init?.redirect === "manual";
     let opts: RequestInit = { ...init, redirect: "manual" };
     for (let hop = 0; hop <= 5; hop++) {
       await assertPublicHttps(url, fail);
       const res = await base(url, opts);
       const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-      if (!loc) return res;
-      const next = new URL(loc, url);
+      const next = loc ? new URL(loc, url) : null;
+      if (!next || (manual && next.origin !== new URL(url).origin)) {
+        // A price asked for by another origin than the one called is not paid (Acorn N2).
+        if (res.status === 402 && new URL(url).origin !== first) throw fail(`${new URL(first).host} redirected to ${new URL(url).host} before asking for payment. Nothing was signed.`);
+        return res;
+      }
       // A signed payment header belongs to the host that quoted it; never carry it to another origin.
       if (next.origin !== new URL(url).origin && opts.headers) {
         const h = new Headers(opts.headers);
