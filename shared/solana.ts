@@ -24,6 +24,7 @@ const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const CU_LIMIT = 20_000;
 const CU_PRICE_MICROLAMPORTS = 1n;
 const MAX_MEMO_BYTES = 256;
+const U64_MAX = 2n ** 64n - 1n;
 
 /** Signs as one Solana address. `blockhash` returns a recent blockhash from any mainnet RPC. When
  *  `blockhashInfo` is given it is used instead, and the slot the blockhash was read at is kept with
@@ -116,7 +117,9 @@ export async function solanaPaymentSigned(payer: SolanaPayer, q: SolanaQuote): P
   if (q.asset !== SOLANA_USDC) throw new Error("Only USDC is paid on Solana.");
   if (!isSolanaAddress(q.feePayer) || !isSolanaAddress(q.payTo)) throw new Error("The quote has no valid Solana fee payer or recipient.");
   if (q.feePayer === payer.address) throw new Error("The fee payer cannot be the paying wallet.");
-  const memo = utf8(q.memo ?? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""));
+  if (!/^\d{1,20}$/.test(q.amount) || BigInt(q.amount) > U64_MAX) throw new Error("The quoted Solana amount does not fit a token transfer.");
+  // An empty memo would drop our own nonce, so two equal payments in one blockhash window became the same message.
+  const memo = utf8(q.memo || [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""));
   if (memo.length > MAX_MEMO_BYTES) throw new Error("The seller's memo is too long.");
   const source = ataOf(payer.address, q.asset);
   const dest = ataOf(q.payTo, q.asset);
@@ -133,11 +136,20 @@ export async function solanaPaymentSigned(payer: SolanaPayer, q: SolanaQuote): P
     { program: MEMO_PROGRAM, accounts: [], data: memo },
   ];
   const bh = payer.blockhashInfo ? await payer.blockhashInfo() : { blockhash: await payer.blockhash() };
+  // The blockhash comes from an RPC. Anything but exactly 32 bytes would shift the instructions after it, so the
+  // RPC could decide what the wallet signs (Acorn Audits O1). Refuse before signing.
+  let bhBytes: Uint8Array;
+  try {
+    bhBytes = base58.decode(String(bh.blockhash));
+  } catch {
+    throw new Error("The Solana RPC answered with an unreadable blockhash. Nothing was signed.");
+  }
+  if (bhBytes.length !== 32) throw new Error("The Solana RPC answered with a blockhash that is not 32 bytes. Nothing was signed.");
   const message = concat(
     Uint8Array.of(0x80, 2, 1, 4), // v0; 2 signatures, 1 of them readonly; 4 readonly non-signers
     shortvec(keys.length),
     ...keys.map((k) => base58.decode(k)),
-    base58.decode(bh.blockhash),
+    bhBytes,
     shortvec(ixs.length),
     ...ixs.map((ix) => concat(Uint8Array.of(at(ix.program)), shortvec(ix.accounts.length), Uint8Array.from(ix.accounts.map(at)), shortvec(ix.data.length), ix.data)),
     shortvec(0), // no address lookup tables
@@ -148,7 +160,7 @@ export async function solanaPaymentSigned(payer: SolanaPayer, q: SolanaQuote): P
     signature: base58.encode(signature),
     memo: new TextDecoder().decode(memo),
     blockhash: bh.blockhash,
-    ...("slot" in bh && Number.isFinite(bh.slot) ? { slot: bh.slot } : {}),
+    ...("slot" in bh && Number.isSafeInteger(bh.slot) && bh.slot > 0 ? { slot: bh.slot } : {}),
   };
 }
 

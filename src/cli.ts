@@ -115,7 +115,7 @@ function inputOf(a: Args, from = 0): Record<string, unknown> {
 function approver(yes: boolean) {
   return async (a: Approval) => {
     if (yes) return true;
-    const what = a.kind === "swap" ? `Swap ${a.what} (${a.detail}), worth $${a.usd.toFixed(2)}` : `Pay $${a.usd} on ${a.network} for ${a.what}`;
+    const what = a.kind === "swap" ? `Swap ${a.what} (${a.detail}), worth $${a.usd.toFixed(2)}` : `Pay $${a.usd} on ${a.network} for ${a.what}${a.detail ? ` (${a.detail})` : ""}`;
     return /^y(es)?$/i.test((await ask(`${what}? [y/N] `)).trim());
   };
 }

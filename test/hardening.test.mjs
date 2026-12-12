@@ -323,9 +323,12 @@ test("call() sends a holder pass that verifies for this wallet; pay() and market
 // ---- 0.4.5: paying Wafermap in $WAFERMAP (Permit2, burned) ----
 
 test("--pay wafermap signs a Permit2 transfer of the exact quote to Wafermap's relayer; pay() never signs one", async () => {
-  const relayer = privateKeyToAccount(generatePrivateKey()).address;
+  // 0.5.3: the relayer list is frozen (Acorn F12), so the test uses the shipped relayer and a stranger.
+  const stranger = privateKeyToAccount(generatePrivateKey()).address;
+  const relayer = WAFERMAP_RELAYERS[0];
+  let spender = stranger;
   const TOKEN = "0xfda080f64d84c989cfc50ff18253542cfe502db3";
-  const token = (over = {}) => ({ scheme: "wafermap-permit2", network: "eip155:4663", asset: TOKEN, amount: "100000000000000000000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 120, extra: { permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3", spender: relayer, usd: 0.002, decimals: 18, ...over.extra }, ...over });
+  const token = (over = {}) => ({ scheme: "wafermap-permit2", network: "eip155:4663", asset: TOKEN, amount: "100000000000000000000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 120, ...over, extra: { permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3", spender, usd: 0.002, decimals: 18, ...over.extra } });
   let offer = token();
   const got = [];
   const s = createServer((req, res) => {
@@ -348,9 +351,14 @@ test("--pay wafermap signs a Permit2 transfer of the exact quote to Wafermap's r
     // only a relayer this build knows is ever a spender
     let price = 0.00002;
     const { wm, log } = wallet(url, { rpc: { robinhood: "http://127.0.0.1:9" }, tokenPriceUsd: async () => price });
+    // 0.5.3 (Acorn O2): a failed Permit2-approval read stops the payment instead of counting as approved.
+    await assert.rejects(wm.call("r", {}, { payIn: "wafermap" }), (e) => e.code === "rpc_error");
+    wm.wafermapApproved = async () => true;
     await assert.rejects(wm.call("r", {}, { payIn: "wafermap" }), (e) => e.code === "token_not_offered");
     assert.equal(got.length, 0);
-    WAFERMAP_RELAYERS.push(relayer);
+    assert.throws(() => WAFERMAP_RELAYERS.push(stranger));
+    spender = relayer;
+    offer = token();
     // 100 tokens at $0.0001 is $0.01, far above the quote's $0.002: refused before signing
     price = 0.0001;
     await assert.rejects(wm.call("r", {}, { payIn: "wafermap" }), (e) => e.code === "price_mismatch");
@@ -373,13 +381,12 @@ test("--pay wafermap signs a Permit2 transfer of the exact quote to Wafermap's r
     assert.equal(got[1].accepted.scheme, "exact");
 
     // an option that does not burn, or names another Permit2, is ignored
-    offer = token({ payTo: relayer }); // not the dead address: not a burn
+    offer = token({ payTo: stranger }); // not the dead address: not a burn
     await assert.rejects(wm.call("r", {}, { payIn: "wafermap" }), (e) => e.code === "token_not_offered");
-    offer = token({ extra: { permit2: relayer } });
+    offer = token({ extra: { permit2: stranger } });
     await assert.rejects(wm.call("r", {}, { payIn: "wafermap" }), (e) => e.code === "token_not_offered");
     await assert.rejects(wm.call("m/listing", {}, { payIn: "wafermap" }), (e) => e.code === "token_not_offered");
   } finally {
-    WAFERMAP_RELAYERS.length = 0;
     await new Promise((r) => (s.closeAllConnections(), s.close(r)));
   }
 });

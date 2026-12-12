@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.3 (13 Dec 2026)
+
+**Fixes from the Acorn Audits (Oak Agent Kit) Sapling Review of the payment client at v0.5.1.** The review covered `shared/x402client.ts` and the files it leads into: 1 high, 3 medium, 32 low, 10 notes. Every fix below has a test in `test/acorn.test.mjs`, named by the review's finding id.
+
+- **High (O1):** a Solana payment now refuses any blockhash from the RPC that is not exactly 32 bytes, before signing. A longer answer could change what the wallet signs.
+- **Medium (F1, F2):** a $WAFERMAP payment needs a positive, finite price and USD figure, and one payment may take at most 100,000 $WAFERMAP whatever the price says (lower it with the `x402fetch` option `maxTokenAmount`). `approve` now sees the token amount and the relayer that spends it.
+- **Medium (F3, F20):** for a gasless metered payment, the Permit2 allowance and the permit nonce are read before `approve` and before anything is signed. A failed read stops the payment with `rpc_error` instead of counting as zero. `approve` is told when a permit will be signed (`req.permit`).
+- Quotes are checked fully before `approve`: payTo must be an address, the token's EIP-712 name and version must match the client's own, `maxTimeoutSeconds` must be a whole number of at least 10, unknown `x402Version`s are refused, an unreadable `PAYMENT-REQUIRED` header fails closed, bodies are read up to 1 MiB, `null` entries are skipped, and options that ask for another transfer method, flow, Solana splits or transaction version are not paid.
+- Metered quotes on Soneium are dropped (the upto proxy has no code there). Soneium's token is labelled USDC.e, as on chain.
+- Solana: amounts above 2^64 - 1 are not offered; an empty memo keeps the client's own nonce memo; a memo that is not printable text is not paid; the blockhash slot is kept only when it is a positive whole number.
+- `x402fetch` never follows a redirect with the payment header, refuses a quote reached through a redirect to another origin, refuses a request that already carries a payment header or a streaming body, awaits `onSigned`, and reads the $WAFERMAP price through the caller's fetch.
+- A server's `inputError` comes back as `server_input_error` with the server's code in the message, so a server cannot choose the code the caller branches on. The settlement header keeps only string and boolean fields.
+- The gasless extension echo now keeps the server's declared `info` fields.
+- SDK: a failed Permit2-approval read before a $WAFERMAP payment stops with `rpc_error`; the caps refuse an amount that is not a number; the CLI's confirmation prompt shows what is signed.
+
 ## 0.5.2 (11 Dec 2026)
 
 **`checkBeforeTrade()`: one paid check before an agent trades.**

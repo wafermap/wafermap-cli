@@ -283,6 +283,7 @@ export class Wafermap {
     if (a.kind === "swap") {
       if (a.usd > this.limits.perSwap) throw new WafermapError("over_swap_cap", `$${a.usd.toFixed(2)} is above the per-swap cap of $${this.limits.perSwap}.`);
     } else {
+      if (!Number.isFinite(a.usd) || a.usd < 0) throw new WafermapError("bad_amount", "The payment amount is not a number. Nothing was signed.");
       if (a.usd > this.limits.perPayment) throw new WafermapError("over_payment_cap", `$${a.usd} is above the per-payment cap of $${this.limits.perPayment}.`);
       if (this.spentToday() + a.usd > this.limits.perDay + 1e-9) throw new WafermapError("over_daily_cap", `This would pass the daily cap of $${this.limits.perDay} ($${this.spentToday().toFixed(4)} spent today).`);
     }
@@ -303,6 +304,7 @@ export class Wafermap {
 
   /** Write the signed payment to the ledger before it leaves the machine. */
   private booked(kind: "resource" | "service", what: string, s: Signed): string {
+    if (!Number.isFinite(s.req.usd) || s.req.usd < 0) throw new WafermapError("bad_amount", "The payment amount is not a number. Nothing was sent.");
     const id = crypto.randomUUID();
     this.ledger.record({ at: Date.now(), kind, what, usd: s.req.usd, network: s.req.chain.key, tx: null, payer: s.from, id, status: "signed", ...(s.auth ? { nonce: s.auth.nonce, validBefore: s.auth.validBefore } : {}), ...(s.sol ? { sig: s.sol.sig, memo: s.sol.memo, blockhash: s.sol.blockhash, ...(s.sol.slot !== undefined ? { slot: s.sol.slot } : {}) } : {}) });
     return id;
@@ -368,7 +370,7 @@ export class Wafermap {
         tokenPriceUsd: this.tokenPriceUsd,
         approve: async (req) => {
           release = await this.acquire();
-          await this.gate({ kind, what, usd: req.usd, network: req.chain.key, detail: req.asset === WAFERMAP_TOKEN ? "in $WAFERMAP at 50% off, burned" : meter ? `at most ${req.chain.symbol} ${req.usd}, charged for the tokens used, to ${req.payTo}` : `${req.chain.symbol} to ${req.payTo}` });
+          await this.gate({ kind, what, usd: req.usd, network: req.chain.key, detail: req.token ? `${(Number(BigInt(req.token.amount) / 10n ** 12n) / 1e6).toLocaleString("en-US")} $WAFERMAP at 50% off, spent by Wafermap's relayer ${req.token.spender} and burned` : meter ? `at most ${req.chain.symbol} ${req.usd}, charged for the tokens used, to ${req.payTo}${req.permit ? "; plus a one-time EIP-2612 permit letting Permit2 spend up to that ceiling" : ""}` : `${req.chain.symbol} to ${req.payTo}` });
         },
         onSigned: (s) => {
           id = this.booked(kind, what, s);
@@ -478,7 +480,9 @@ export class Wafermap {
     // and $WAFERMAP payments still answer in one JSON body, so both shapes are read below.
     const stream = !!o.onDelta && !inToken;
     if (inToken && id.startsWith("m/")) throw new WafermapError("token_not_offered", "Marketplace listings are paid in USDG or USDC to their seller, not in $WAFERMAP.");
-    if (inToken && !(await this.wafermapApproved().catch(() => true))) throw new WafermapError("permit2_not_approved", "Paying in $WAFERMAP needs a one-time approval of Permit2. Run `wafermap approve-wafermap` (one transaction on Robinhood Chain, paid in ETH), then call again.");
+    if (inToken && !(await this.wafermapApproved().catch((e: any) => {
+      throw new WafermapError("rpc_error", `Could not read the Permit2 approval on Robinhood Chain (${String(e?.shortMessage ?? e?.message ?? "no answer").slice(0, 120)}). Nothing was signed; try again.`);
+    }))) throw new WafermapError("permit2_not_approved", "Paying in $WAFERMAP needs a one-time approval of Permit2. Run `wafermap approve-wafermap` (one transaction on Robinhood Chain, paid in ETH), then call again.");
     // X-Wafermap-Payer names this wallet so a $WAFERMAP holder is quoted the holder price, and the holder pass lets
     // a Pro holder's free calls apply (no payment is signed then). Both go to Wafermap only, never to third-party
     // services or marketplace sellers; the server checks the balance again itself.

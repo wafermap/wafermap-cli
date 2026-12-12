@@ -145,7 +145,8 @@ test("a quote that flags bad input is never signed", async () => {
   const s = await mockServer({ inputError: true });
   try {
     const { wm } = wallet(s.url);
-    await assert.rejects(wm.call("r"), (e) => e.code === "invalid_input");
+    // 0.5.3 (Acorn F14): the server's own code travels in the message; the caller gets one fixed code.
+    await assert.rejects(wm.call("r"), (e) => e.code === "server_input_error" && /invalid_input/.test(e.message));
     assert.equal(s.payments.length, 0);
   } finally {
     await s.close();
