@@ -73,3 +73,16 @@ test("without a wallet, doctor --json says so and exits 1", async () => {
     await new Promise((r) => (s.closeAllConnections(), s.close(r)));
   }
 });
+
+test("Robinhood Chain reads have a backup RPC, and the user's own RPC is never replaced", async () => {
+  const rpcOut = join(mkdtempSync(join(process.cwd(), "node_modules", ".wm-rpc-")), "rpc.mjs");
+  await build({ entryPoints: ["src/rpc.ts"], outfile: rpcOut, bundle: true, packages: "external", platform: "node", format: "esm", logLevel: "error" });
+  const { transportFor, ROBINHOOD_BACKUP_RPC } = await import(`file://${rpcOut.replace(/\\/g, "/")}`);
+  const { robinhood } = await import("viem/chains");
+  const t = transportFor(4663)({ chain: robinhood, retryCount: 0 });
+  assert.equal(t.config.type, "fallback");
+  assert.equal(t.value.transports[1].value.url, ROBINHOOD_BACKUP_RPC);
+  const own = transportFor(4663, "https://rpc.example")({ chain: robinhood, retryCount: 0 });
+  assert.equal(own.config.type, "http");
+  assert.equal(own.value.url, "https://rpc.example");
+});

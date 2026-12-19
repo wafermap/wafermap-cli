@@ -7,7 +7,8 @@
 // swaps are checked against a per-swap cap. The daily cap counts what this wallet signed, at the
 // full signed amount, the moment it is signed: never what a server reports it charged.
 // Nothing is ever sent to Wafermap but the signed payment header the x402 protocol requires.
-import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, http, isAddress, pad, parseAbiItem, parseUnits, toEventSelector, type Hex, type LocalAccount, type PublicClient } from "viem";
+import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, pad, parseAbiItem, parseUnits, toEventSelector, type Hex, type LocalAccount, type PublicClient } from "viem";
+import { transportFor } from "./rpc.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { arbitrum, arc, base, polygon, robinhood, soneium } from "viem/chains";
 import { TOKENS, executeSwap, quoteSwap, resolveToken, type Net as SwapNet, type SwapQuote, type Token } from "../shared/swap";
@@ -152,7 +153,7 @@ export async function checkPayment(e: Pick<SpendEntry, "network" | "payer" | "no
   if (!e.nonce || !(e.network in CHAINS)) return "unknown";
   const chain = PAY_CHAINS.find((c) => c.key === e.network)!;
   try {
-    const client = createPublicClient({ chain: CHAINS[e.network as EvmNet], transport: http(rpc) });
+    const client = createPublicClient({ chain: CHAINS[e.network as EvmNet], transport: transportFor(CHAINS[e.network as EvmNet].id, rpc) });
     const used = await client.readContract({ address: chain.stable as Hex, abi: AUTH_STATE_ABI, functionName: "authorizationState", args: [e.payer as Hex, e.nonce as Hex] });
     if (!used) return e.validBefore && Date.now() / 1000 > e.validBefore ? "unused" : "pending";
     const isOurs = (l: { address: string; topics: readonly string[] }) =>
@@ -264,7 +265,7 @@ export class Wafermap {
   }
 
   client(n: EvmNet): PublicClient {
-    return (this.clients[n] ??= createPublicClient({ chain: CHAINS[n], transport: http(this.rpc[n]) }) as PublicClient);
+    return (this.clients[n] ??= createPublicClient({ chain: CHAINS[n], transport: transportFor(CHAINS[n].id, this.rpc[n]) }) as PublicClient);
   }
 
   /** USD signed today (local midnight) on payments, not counting swaps. Every signed payment
@@ -429,7 +430,7 @@ export class Wafermap {
    *  transaction on Robinhood Chain, paid in ETH. Each payment after that is a signature for one exact amount,
    *  spendable only by Wafermap's relayer for two minutes. */
   async approveWafermap(): Promise<string> {
-    const wallet = createWalletClient({ account: this.account, chain: CHAINS.robinhood, transport: http(this.rpc.robinhood) });
+    const wallet = createWalletClient({ account: this.account, chain: CHAINS.robinhood, transport: transportFor(CHAINS.robinhood.id, this.rpc.robinhood) });
     try {
       const tx = await wallet.writeContract({ address: WAFERMAP_TOKEN as `0x${string}`, abi: erc20Abi, functionName: "approve", args: [PERMIT2 as `0x${string}`, 2n ** 256n - 1n] });
       const rc = await this.client("robinhood").waitForTransactionReceipt({ hash: tx, timeout: 60_000 });
@@ -615,7 +616,7 @@ export class Wafermap {
   async swap(quote: SwapQuote, o: { slippageBps?: number; step?: (s: string) => void } = {}) {
     if (!quote.amountInUsd) throw new WafermapError("no_usd_value", "This swap has no USD value, so the per-swap cap cannot be checked. Not sent.");
     await this.gate({ kind: "swap", what: `${quote.amountIn} ${quote.tokenIn.symbol} → ${quote.tokenOut.symbol}`, usd: quote.amountInUsd, network: quote.network, detail: `about ${quote.amountOut} ${quote.tokenOut.symbol}` });
-    const wallet = createWalletClient({ account: this.account, chain: CHAINS[quote.network], transport: http(this.rpc[quote.network]) });
+    const wallet = createWalletClient({ account: this.account, chain: CHAINS[quote.network], transport: transportFor(CHAINS[quote.network].id, this.rpc[quote.network]) });
     try {
       const r = await executeSwap({ quote, wallet: wallet as any, client: this.client(quote.network) as any, slippageBps: o.slippageBps, step: o.step, fetch: this.fetch });
       this.ledger.record({ at: Date.now(), kind: "swap", what: `${quote.amountIn} ${quote.tokenIn.symbol} → ${quote.tokenOut.symbol}`, usd: 0, network: quote.network, tx: r.tx, payer: this.address });

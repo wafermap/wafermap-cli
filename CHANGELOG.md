@@ -6,6 +6,7 @@
 
 - Wafermap signs every JSON statement it issues. `wafermap statement --verify <file>` checks that signature as well as each transfer on-chain, so an edited resource name, date or total is caught. The chain alone could only confirm the transfers. Exit code 2 when the signature does not match.
 - The signature is an EIP-191 message over the SHA-256 of the statement's canonical JSON, so re-indenting a file does not break it. The signer must be an address fixed in this client. Statements downloaded before today have no signature and say so; download them again for a signed copy. CSV files are not signed.
+- Robinhood Chain reads fall back to a second public RPC (`robinhood.drpc.org`) when the default one cannot be reached; some networks block its domain. `balance`, `statement --verify`, `history --verify` and swaps work there now. Your own `WAFERMAP_RPC_ROBINHOOD` is never replaced.
 - SDK: `verifySignature(statement)` returns `valid`, `unsigned` or `invalid`. Suggested in [#4](https://github.com/wafermap/wafermap-cli/issues/4).
 
 ## 0.5.5 (19 Dec 2026)

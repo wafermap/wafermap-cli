@@ -3,9 +3,10 @@
 // against the chain itself, without trusting Wafermap: for an EVM line, the transaction's receipt must hold a
 // Transfer of exactly `amountUnits` of `token` from `from` to `to`; for a Solana line, the transaction must have
 // succeeded and moved exactly that amount of the token from `from` to `to` (by token-balance changes per owner).
-import { createPublicClient, getAddress, http, isAddress, parseAbiItem, recoverMessageAddress, toEventSelector, type Hex, type PublicClient } from "viem";
+import { createPublicClient, getAddress, isAddress, parseAbiItem, recoverMessageAddress, toEventSelector, type Hex, type PublicClient } from "viem";
 import { arbitrum, arc, base, polygon, robinhood, soneium } from "viem/chains";
 import { solanaRpc, SOLANA_PUBLIC_RPC } from "../shared/solana";
+import { transportFor } from "./rpc.js";
 import { statementDigest, statementMessage, type StatementSignature } from "../shared/statement-sig";
 import { WAFERMAP_RELAYERS } from "../shared/x402client";
 
@@ -67,7 +68,7 @@ export function defaultClients(env: Record<string, string | undefined> = process
     evm: (network) => {
       const chain = EVM[network];
       if (!chain) return null;
-      if (!cache.has(network)) cache.set(network, createPublicClient({ chain, transport: http(env[ENV_RPC[network]] || undefined, { timeout: 30_000 }) }) as PublicClient);
+      if (!cache.has(network)) cache.set(network, createPublicClient({ chain, transport: transportFor(chain.id, env[ENV_RPC[network]], 30_000) }) as PublicClient);
       return cache.get(network)!;
     },
     solana: (method, params) => solanaRpc(env.WAFERMAP_RPC_SOLANA || SOLANA_PUBLIC_RPC, method, params),
