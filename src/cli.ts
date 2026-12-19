@@ -7,7 +7,7 @@ import { NETS, WafermapError, checkPayment, holderInfo, isNet, listResources, me
 import { BACKEND_NAME, backend, keychainClear, keychainGet, keychainSet } from "./keychain.js";
 import { openWallet } from "./local.js";
 import { solanaKeyFromEvm } from "../shared/solana";
-import { HOME, config, hasWallet, keystoreAddress, keystoreSolana, loadKey, rememberSolana, saveConfig, saveKey, spendLog } from "./store.js";
+import { HOME, KEYSTORE, config, hasWallet, keystoreAddress, keystoreSolana, loadKey, rememberSolana, saveConfig, saveKey, spendLog } from "./store.js";
 import { VERSION } from "./version.js";
 
 const HELP = `wafermap ${VERSION}: an x402 wallet for agents (Robinhood Chain, Solana, Base, Arbitrum, Polygon, Arc, Soneium)
@@ -39,6 +39,7 @@ Trade
   wafermap swap <amount> <from> <to>    swap through KyberSwap on robinhood or base, e.g. wafermap swap 0.01 ETH USDG
 
 Agents
+  wafermap doctor [--json]              check version, MCP clients, keystore, password, caps, funds and service (pays nothing)
   wafermap mcp                          run as an MCP server (stdio); password from \`wafermap keychain on\` or WAFERMAP_PASSWORD
 
 Common flags: --network robinhood|solana|base|arbitrum|polygon|arc|soneium   --yes (skip the confirmation)
@@ -52,7 +53,7 @@ function parse(argv: string[]): Args {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) out.flags[k] = v;
-      else if (argv[i + 1] && !argv[i + 1].startsWith("--") && !["yes", "post", "import", "stream", "metered"].includes(k)) out.flags[k] = argv[++i];
+      else if (argv[i + 1] && !argv[i + 1].startsWith("--") && !["yes", "post", "import", "stream", "metered"].includes(k) && !(k === "json" && argv[0] === "doctor")) out.flags[k] = argv[++i];
       else out.flags[k] = true;
     } else out._.push(a);
   }
@@ -135,6 +136,12 @@ async function saveMedia(r: any, out: string) {
   if (!media) return console.log("(no image or audio in the result to save)");
   writeFileSync(out, Buffer.from(media[0].split(",")[1], "base64"));
   console.log(`Saved ${out}`);
+}
+
+/** The wallet without its key, for reading: a throwaway account that carries the keystore's address. */
+async function readWallet(address: string) {
+  const { Wafermap } = await import("./core.js");
+  return new Wafermap({ account: { ...privateKeyToAccount(generatePrivateKey()), address: address as `0x${string}` } as any, solanaAddress: keystoreSolana() ?? undefined, ledger: { entries: spendLog, record: () => {} }, baseUrl: process.env.WAFERMAP_URL, rpc: { robinhood: process.env.WAFERMAP_RPC_ROBINHOOD, base: process.env.WAFERMAP_RPC_BASE, arbitrum: process.env.WAFERMAP_RPC_ARBITRUM, polygon: process.env.WAFERMAP_RPC_POLYGON, arc: process.env.WAFERMAP_RPC_ARC, soneium: process.env.WAFERMAP_RPC_SONEIUM, solana: process.env.WAFERMAP_RPC_SOLANA } });
 }
 
 async function main() {
@@ -383,9 +390,7 @@ Total $${total.toFixed(4)} in ${pays.length} payments. From 0.3.3 every payment 
 
     case "balance": {
       const addr = keystoreAddress() ?? die("No wallet yet. Run `wafermap init`.");
-      const { Wafermap } = await import("./core.js");
-      // Balances need no key: a throwaway account with the same address is enough to read.
-      const wm = new Wafermap({ account: { ...privateKeyToAccount(generatePrivateKey()), address: addr as `0x${string}` } as any, solanaAddress: keystoreSolana() ?? undefined, baseUrl: process.env.WAFERMAP_URL, rpc: { robinhood: process.env.WAFERMAP_RPC_ROBINHOOD, base: process.env.WAFERMAP_RPC_BASE, arbitrum: process.env.WAFERMAP_RPC_ARBITRUM, polygon: process.env.WAFERMAP_RPC_POLYGON, arc: process.env.WAFERMAP_RPC_ARC, soneium: process.env.WAFERMAP_RPC_SONEIUM, solana: process.env.WAFERMAP_RPC_SOLANA } });
+      const wm = await readWallet(addr);
       const b = await wm.balances();
       console.log(addr);
       for (const n of NETS) console.log(`  ${n.padEnd(10)} ${b[n] ? `${Number(b[n]!.stable).toFixed(4)} ${b[n]!.symbol}   ${Number(b[n]!.eth).toPrecision(4)} ${b[n]!.gas}` : n === "solana" && !wm.solanaAddress ? "run `wafermap address` once with WAFERMAP_PASSWORD set" : "unreadable (RPC did not answer)"}`);
@@ -429,6 +434,40 @@ Total $${total.toFixed(4)} in ${pays.length} payments. From 0.3.3 every payment 
         die(`On (${where}), but it no longer unlocks the wallet. Run \`wafermap keychain on\` again.`);
       }
       return console.log(`On (${where}). It unlocks the wallet.`);
+    }
+
+    case "doctor": {
+      const d = await import("./doctor.js");
+      const addr = keystoreAddress();
+      const checks: import("./doctor.js").Check[] = [];
+      const [latest, service, balances] = await Promise.all([d.latestVersion(), d.checkService(process.env.WAFERMAP_URL ?? "https://wafermap.xyz"), addr ? readWallet(addr).then((wm) => wm.balances()) : null]);
+      checks.push(d.checkVersion(VERSION, latest), ...d.checkClients(VERSION));
+      if (!addr) checks.push({ id: "wallet", level: "fail", detail: "no wallet yet", fix: "wafermap init" });
+      else {
+        checks.push({ id: "wallet", level: "ok", detail: `wallet ${addr}` }, d.checkFile(KEYSTORE));
+        const fromEnv = process.env.WAFERMAP_PASSWORD;
+        const pw = fromEnv || keychainGet();
+        if (!pw) checks.push({ id: "password", level: "warn", detail: "`wafermap mcp` has no password to unlock the wallet with", fix: "wafermap keychain on" });
+        else {
+          const where = fromEnv ? "WAFERMAP_PASSWORD" : BACKEND_NAME[backend()!];
+          try {
+            loadKey(pw);
+            checks.push({ id: "password", level: "ok", detail: `the password from ${where} unlocks the wallet` });
+          } catch {
+            checks.push({ id: "password", level: "fail", detail: `the password from ${where} does not unlock the wallet`, fix: fromEnv ? "correct WAFERMAP_PASSWORD" : "wafermap keychain on" });
+          }
+        }
+        checks.push(d.checkLimits(config(), (await readWallet(addr)).spentToday()), d.checkBalances(balances!));
+      }
+      checks.push(service);
+      const failed = checks.some((c) => c.level === "fail");
+      if (a.flags.json) console.log(JSON.stringify({ version: VERSION, ok: !failed, checks }, null, 2));
+      else {
+        const mark = { ok: "✓", warn: "!", fail: "✕" };
+        for (const c of checks) console.log(`${mark[c.level]} ${c.detail}${c.fix ? `\n    fix: ${c.fix}` : ""}`);
+      }
+      if (failed) process.exitCode = 1;
+      return;
     }
 
     case "mcp": {

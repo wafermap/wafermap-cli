@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 (19 Dec 2026)
+
+**`wafermap doctor`, and plugins that start a current CLI.**
+
+- `wafermap doctor` checks the CLI version against npm, which version your MCP clients start, the keystore's file permissions, whether the stored password unlocks the wallet, the caps and today's spend, balances, and Wafermap's status. Each problem comes with a fix. It signs nothing, pays nothing and never prints the password. `--json` for scripts; exit code 1 when something blocks payments.
+- Plugin 0.1.3 (Claude Code, Codex, Cursor) and the skill start `@wafermapxyz/cli@0.5`. Plugin 0.1.2 was pinned to `@0.4`, so it kept running 0.4.12, without the 0.5.1, 0.5.3 and 0.5.4 security fixes. **If you installed the plugin or copied `@wafermapxyz/cli@0.4` into a config, update it.**
+
 ## 0.5.4 (13 Dec 2026)
 
 **Three gaps found by running Acorn's own 168 evidence tests against 0.5.3.**

@@ -4,7 +4,7 @@
     "wafermap": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@wafermapxyz/cli@0.4", "mcp"]
+      "args": ["-y", "@wafermapxyz/cli@0.5", "mcp"]
     },
     "wafermap-catalog": {
       "type": "streamable-http",

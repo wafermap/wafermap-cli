@@ -10,7 +10,7 @@ import type { Hex } from "viem";
 import { NETS, type Limits, type Net, type SpendEntry } from "./core.js";
 
 export const HOME = process.env.WAFERMAP_HOME || join(homedir(), ".wafermap");
-const KEYSTORE = join(HOME, "keystore.json");
+export const KEYSTORE = join(HOME, "keystore.json");
 const CONFIG = join(HOME, "config.json");
 const SPEND = join(HOME, "spend.jsonl");
 

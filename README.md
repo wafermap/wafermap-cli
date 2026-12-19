@@ -25,6 +25,7 @@ The Solana address comes from the same key (derived with HMAC-SHA256), so one ba
 
 ```bash
 wafermap balance
+wafermap doctor            # version, MCP clients, caps, funds and service; pays nothing
 wafermap limits --per-payment 0.1 --per-day 1 --per-swap 25 --network robinhood
 wafermap resources stock
 wafermap call prediction-markets query="fed rates"
@@ -48,7 +49,7 @@ Add `--yes` to skip the confirmation prompt (caps still apply), `--network base`
 
 The plugin adds two MCP servers and a skill:
 - `wafermap-catalog`: the remote catalog at https://wafermap.xyz/mcp. It browses resources and input schemas, works without setup, and cannot pay.
-- `wafermap`: this CLI's MCP server (`npx -y @wafermapxyz/cli@0.4 mcp`), which is the wallet.
+- `wafermap`: this CLI's MCP server (`npx -y @wafermapxyz/cli@0.5 mcp`), which is the wallet.
 - A skill that tells Claude to check prices first and report the transaction of every payment.
 
 Set the wallet up once in a terminal (`init`, `keychain on`, `limits`, then fund the address; see [Install](#install)), then reconnect `wafermap` with `/mcp`. `/wafermap:setup` checks each step without touching the password. The plugin files are in [`plugin/`](plugin); the marketplace is [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json).
