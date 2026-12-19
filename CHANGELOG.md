@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.7 (19 Dec 2026)
+
+**`approve` sees the URL and the recipient, so you can plug in your own endpoint check.**
+
+- SDK: for payments, `approve` now also gets `url`, `payTo`, `caip` (the network as a CAIP-2 id) and `asset` as separate fields. Before, the recipient was only inside the `detail` text. It runs after the caps and before anything is signed, so an allowlist or a check from any provider fits there without a change to the wallet. Nothing is sent anywhere by default.
+- An `approve` that throws stops the payment with code `declined` and its message. It used to surface as a `network_error` of the service.
+
 ## 0.5.6 (19 Dec 2026)
 
 **Signed statements: `--verify` now covers what each payment bought.**

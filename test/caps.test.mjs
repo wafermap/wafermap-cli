@@ -410,3 +410,42 @@ test("checkSolanaPayment(): used only with our signature on-chain; unused only o
     await c.close();
   }
 });
+
+test("approve gets the URL, recipient, network id and asset as fields, before anything is signed", async () => {
+  const s = await mockServer();
+  try {
+    const seen = [];
+    const { wm } = wallet(s.url, {}, { approve: (a) => (seen.push({ ...a, signedYet: s.payments.length }), true) });
+    await wm.pay(`${s.url}/svc`, { input: { q: "hi" } });
+    await wm.call("r", {});
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].kind, "service");
+    assert.equal(seen[0].url, `${s.url}/svc?q=hi`);
+    assert.equal(seen[1].kind, "resource");
+    assert.equal(seen[1].url, `${s.url}/v1/r`);
+    for (const [i, a] of seen.entries()) {
+      assert.equal(a.payTo, PAY_TO);
+      assert.equal(a.caip, "eip155:8453");
+      assert.equal(a.asset.toLowerCase(), USDC_BASE.toLowerCase());
+      assert.equal(a.signedYet, i);
+    }
+  } finally {
+    await s.close();
+  }
+});
+
+test("an async approve that rejects stops the payment as declined, and the next payment still runs", async () => {
+  const s = await mockServer();
+  try {
+    let fail = true;
+    const { wm, log } = wallet(s.url, {}, { approve: async () => { if (fail) throw new Error("recipient changed"); return true; } });
+    await assert.rejects(wm.pay(`${s.url}/svc`), (e) => e.code === "declined" && /recipient changed/.test(e.message));
+    assert.equal(s.payments.length, 0);
+    assert.equal(log.length, 0);
+    fail = false;
+    await wm.pay(`${s.url}/svc`);
+    assert.equal(s.payments.length, 1);
+  } finally {
+    await s.close();
+  }
+});

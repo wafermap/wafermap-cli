@@ -55,7 +55,22 @@ export type SpendEntry = {
  *  failed: it answered with an error · refused: it refused the payment itself ·
  *  aborted: signed but never sent, because another process had used the budget meanwhile. */
 export type PaymentStatus = "signed" | "ok" | "failed" | "refused" | "aborted";
-export type Approval = { kind: SpendEntry["kind"]; what: string; usd: number; network: Net; detail?: string };
+export type Approval = {
+  kind: SpendEntry["kind"];
+  what: string;
+  usd: number;
+  network: Net;
+  detail?: string;
+  // Payments only (absent for swaps), for code that decides instead of a person.
+  /** The exact URL being paid for. With GET its query string holds the input, so strip it before sending it elsewhere. */
+  url?: string;
+  /** The recipient named in the quote. */
+  payTo?: string;
+  /** The network as a CAIP-2 id, as x402 v2 quotes write it, e.g. "eip155:8453". */
+  caip?: string;
+  /** The token paid: a contract address, or a mint on Solana. */
+  asset?: string;
+};
 
 export type WafermapOptions = {
   /** A 0x private key, or pass `account` (any viem LocalAccount). A private key also gives the
@@ -288,7 +303,16 @@ export class Wafermap {
       if (a.usd > this.limits.perPayment) throw new WafermapError("over_payment_cap", `$${a.usd} is above the per-payment cap of $${this.limits.perPayment}.`);
       if (this.spentToday() + a.usd > this.limits.perDay + 1e-9) throw new WafermapError("over_daily_cap", `This would pass the daily cap of $${this.limits.perDay} ($${this.spentToday().toFixed(4)} spent today).`);
     }
-    if (this.approveFn && !(await this.approveFn(a))) throw new WafermapError("declined", "Declined.");
+    if (!this.approveFn) return;
+    let ok: boolean;
+    try {
+      ok = await this.approveFn(a);
+    } catch (e: any) {
+      // Without this, an error in the caller's own check would be reported as the service's network error.
+      if (e instanceof WafermapError) throw e;
+      throw new WafermapError("declined", `Stopped by approve: ${e?.message ?? e}. Nothing was signed.`);
+    }
+    if (!ok) throw new WafermapError("declined", "Declined.");
   }
 
   private prefer(n?: Net): Net[] {
@@ -371,7 +395,7 @@ export class Wafermap {
         tokenPriceUsd: this.tokenPriceUsd,
         approve: async (req) => {
           release = await this.acquire();
-          await this.gate({ kind, what, usd: req.usd, network: req.chain.key, detail: req.token ? `${(Number(BigInt(req.token.amount) / 10n ** 12n) / 1e6).toLocaleString("en-US")} $WAFERMAP at 50% off, spent by Wafermap's relayer ${req.token.spender} and burned` : meter ? `at most ${req.chain.symbol} ${req.usd}, charged for the tokens used, to ${req.payTo}${req.permit ? "; plus a one-time EIP-2612 permit letting Permit2 spend up to that ceiling" : ""}` : `${req.chain.symbol} to ${req.payTo}` });
+          await this.gate({ kind, what, usd: req.usd, network: req.chain.key, url, payTo: req.payTo, caip: req.chain.caip, asset: req.asset, detail: req.token ? `${(Number(BigInt(req.token.amount) / 10n ** 12n) / 1e6).toLocaleString("en-US")} $WAFERMAP at 50% off, spent by Wafermap's relayer ${req.token.spender} and burned` : meter ? `at most ${req.chain.symbol} ${req.usd}, charged for the tokens used, to ${req.payTo}${req.permit ? "; plus a one-time EIP-2612 permit letting Permit2 spend up to that ceiling" : ""}` : `${req.chain.symbol} to ${req.payTo}` });
         },
         onSigned: (s) => {
           id = this.booked(kind, what, s);

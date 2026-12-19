@@ -124,7 +124,19 @@ const quote = await wm.swapQuote("ETH", "USDG", "0.01");
 await wm.swap(quote);
 ```
 
-Pass `approve: (a) => boolean` to confirm each payment or swap yourself, and `ledger` to persist spending for the daily cap. Lower level: `x402fetch(url, init, { signer })` pays any x402 v1 or v2 endpoint.
+Pass `approve: (a) => boolean` to confirm each payment or swap yourself. It runs after the caps and before anything is signed, and may be async, so it is also the place for a check of your own or from any provider. For payments `a` has `url`, `payTo`, `caip` (the network as a CAIP-2 id) and `asset` next to `what`, `usd` and `network`:
+
+```ts
+const trusted = new Map([["api.example.com", "0x…"]]); // host → the recipient you expect
+const wm = new Wafermap({
+  privateKey,
+  approve: (a) => a.kind !== "service" || trusted.get(new URL(a.url!).host)?.toLowerCase() === a.payTo!.toLowerCase(),
+});
+```
+
+Return false or throw to stop the payment; nothing is signed. Other payments from the same wallet wait while it runs, so give a remote check a timeout. `url` includes the query string, which holds the input of a GET call: strip it before sending it to anyone.
+
+Pass `ledger` to persist spending for the daily cap. Lower level: `x402fetch(url, init, { signer })` pays any x402 v1 or v2 endpoint.
 
 ## Check before a trade
 
