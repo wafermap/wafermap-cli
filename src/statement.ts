@@ -3,12 +3,14 @@
 // against the chain itself, without trusting Wafermap: for an EVM line, the transaction's receipt must hold a
 // Transfer of exactly `amountUnits` of `token` from `from` to `to`; for a Solana line, the transaction must have
 // succeeded and moved exactly that amount of the token from `from` to `to` (by token-balance changes per owner).
-import { createPublicClient, getAddress, http, isAddress, parseAbiItem, toEventSelector, type Hex, type PublicClient } from "viem";
+import { createPublicClient, getAddress, http, isAddress, parseAbiItem, recoverMessageAddress, toEventSelector, type Hex, type PublicClient } from "viem";
 import { arbitrum, arc, base, polygon, robinhood, soneium } from "viem/chains";
 import { solanaRpc, SOLANA_PUBLIC_RPC } from "../shared/solana";
+import { statementDigest, statementMessage, type StatementSignature } from "../shared/statement-sig";
+import { WAFERMAP_RELAYERS } from "../shared/x402client";
 
 export type StatementLine = { date: string; resource: string; network: string; asset: string; amountUsd: string; token: string; amountUnits: string; from: string; to: string; tx: string; explorer?: string | null };
-export type Statement = { kind: "wafermap-statement"; version: number; month: string; wallets: string[]; totals: { calls: number; usd: number }; lines: StatementLine[]; truncated?: boolean };
+export type Statement = { kind: "wafermap-statement"; version: number; month: string; wallets: string[]; totals: { calls: number; usd: number }; lines: StatementLine[]; truncated?: boolean; signature?: StatementSignature };
 export type LineCheck = "ok" | "mismatch" | "failed" | "not_found" | "unsupported" | "error";
 
 const EVM: Record<string, any> = { "eip155:4663": robinhood, "eip155:8453": base, "eip155:42161": arbitrum, "eip155:137": polygon, "eip155:5042": arc, "eip155:1868": soneium };
@@ -37,6 +39,23 @@ export function parseStatement(text: string): Statement {
   }
   if (s?.kind !== "wafermap-statement" || !Array.isArray(s.lines)) throw new Error("That file is not a Wafermap statement.");
   return s as Statement;
+}
+
+/**
+ * Whether Wafermap issued exactly this statement. `valid`: signed by a Wafermap address fixed in this client, and not
+ * one field has changed since, resource names included. `unsigned`: no signature (statements from before signing, or
+ * one that was removed). `invalid`: edited after signing, or signed by someone else.
+ */
+export async function verifySignature(s: Statement, signers: readonly string[] = WAFERMAP_RELAYERS): Promise<"valid" | "unsigned" | "invalid"> {
+  const g = s.signature;
+  if (g === undefined || g === null) return "unsigned";
+  if (g.scheme !== "eip191-sha256-v1" || typeof g.signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(g.signature)) return "invalid";
+  try {
+    const by = await recoverMessageAddress({ message: statementMessage(statementDigest(s)), signature: g.signature as Hex });
+    return signers.some((a) => a.toLowerCase() === by.toLowerCase()) ? "valid" : "invalid";
+  } catch {
+    return "invalid";
+  }
 }
 
 type Clients = { evm: (network: string) => Pick<PublicClient, "getTransactionReceipt"> | null; solana: (method: string, params: unknown[]) => Promise<any> };

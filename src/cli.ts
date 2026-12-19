@@ -19,7 +19,7 @@ Wallet
   wafermap limits [--per-payment 0.1] [--per-day 1] [--per-swap 25] [--network <net>] [--mcp-swaps on|off] [--mcp-confirm on|off]
   wafermap history [--days 7] [--verify]  payments and swaps from this machine; --verify checks on-chain
   wafermap statement [--month 2026-11] [--csv] [--out file]  a month of payments to Wafermap and its sellers
-  wafermap statement --verify <file.json>  check every line of a statement against the chain
+  wafermap statement --verify <file.json>  check every line against the chain, and Wafermap's signature
   wafermap export-key [--solana]        print the private key, or the Solana key for Phantom/Solflare
   wafermap keychain [on|off]            keep the password for \`wafermap mcp\` in the OS keychain, not in plain text
 
@@ -293,7 +293,7 @@ Total $${total.toFixed(4)} in ${pays.length} payments. From 0.3.3 every payment 
     }
 
     case "statement": {
-      const { fetchStatement, parseStatement, verifyStatement } = await import("./statement.js");
+      const { fetchStatement, parseStatement, verifySignature, verifyStatement } = await import("./statement.js");
       const { readFileSync, writeFileSync } = await import("node:fs");
       if (a.flags.verify !== undefined) {
         const file = typeof a.flags.verify === "string" ? a.flags.verify : a._[0];
@@ -311,14 +311,21 @@ Total $${total.toFixed(4)} in ${pays.length} payments. From 0.3.3 every payment 
           die(e.message);
         }
         console.error(`Checking ${st.lines.length} payments from ${st.month} on-chain…`);
-        const r = await verifyStatement(st);
+        const [r, sig] = await Promise.all([verifyStatement(st), verifySignature(st)]);
         st.lines.forEach((l, i) => {
           if (r.results[i] !== "ok") console.log(`${r.results[i].toUpperCase().padEnd(11)} ${l.date.slice(0, 16).replace("T", " ")}  $${l.amountUsd.padEnd(8)} ${l.resource}  ${l.explorer ?? l.tx}`);
         });
         console.log(`\n${r.ok} of ${r.lines} payments confirmed on-chain, $${r.confirmedUsd} of $${r.linesUsd}.${r.totalsMatch ? " The totals match the lines." : " The totals block does NOT match the lines."}${st.truncated ? " This statement was cut at 10,000 lines." : ""}`);
+        console.log(
+          sig === "valid"
+            ? "Signed by Wafermap, and unchanged since: the resource of each payment is as Wafermap issued it."
+            : sig === "unsigned"
+              ? "Not signed, so the resource names are unproven (the chain only shows the transfers). Download it again for a signed copy."
+              : "The Wafermap signature does NOT match: this file was edited after it was issued, or Wafermap did not issue it.",
+        );
         if (r.ok !== r.lines)
           console.log(`ok = the transaction moved exactly that amount from the payer to the recipient · mismatch = it did not · failed = the transaction reverted · not_found = no such transaction · error = the RPC did not answer, try again (set WAFERMAP_RPC_<NETWORK> to your own RPC) · unsupported = a network this CLI cannot read.`);
-        if (r.mismatch || r.failed || r.notFound || !r.totalsMatch) process.exitCode = 2;
+        if (r.mismatch || r.failed || r.notFound || !r.totalsMatch || sig === "invalid") process.exitCode = 2;
         return;
       }
       const evm = keystoreAddress() ?? die("No wallet yet. Run `wafermap init`, or check a downloaded file with --verify.");

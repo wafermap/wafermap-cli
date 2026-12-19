@@ -3,7 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pad, toHex } from "viem";
-import { parseStatement, verifyLine, verifyStatement } from "../dist/index.js";
+import { privateKeyToAccount } from "viem/accounts";
+import { build } from "esbuild";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { parseStatement, verifyLine, verifySignature, verifyStatement } from "../dist/index.js";
 
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const FROM = "0xF2C1E81891E170d7813B6BfAab0416fE08500658";
@@ -54,4 +58,41 @@ test("verifyStatement totals and the totals check", async () => {
   assert.equal(lied.totalsMatch, false);
   assert.throws(() => parseStatement("date,resource\n"), /not JSON/);
   assert.throws(() => parseStatement('{"lines":[]}'), /not a Wafermap statement/);
+});
+
+// ---- signed statements ----
+
+// Inside the repo, so the bundle finds @noble/hashes.
+const sigOut = join(mkdtempSync(join(process.cwd(), "node_modules", ".wm-sig-")), "sig.mjs");
+await build({ entryPoints: ["shared/statement-sig.ts"], outfile: sigOut, bundle: true, platform: "node", format: "esm", logLevel: "error" });
+const { statementDigest, statementMessage } = await import(`file://${sigOut.replace(/\\/g, "/")}`);
+const issuer = privateKeyToAccount(`0x${"11".repeat(32)}`);
+const issue = async () => {
+  const s = { kind: "wafermap-statement", version: 1, month: "2026-12", wallets: [FROM], totals: { calls: 1, usd: 0.02 }, lines: [line()] };
+  const sha256 = statementDigest(s);
+  return { ...s, signature: { scheme: "eip191-sha256-v1", signer: issuer.address, sha256, signature: await issuer.signMessage({ message: statementMessage(sha256) }) } };
+};
+
+test("signature: valid as issued, also after re-indenting and reordering keys", async () => {
+  const s = await issue();
+  assert.equal(await verifySignature(s, [issuer.address]), "valid");
+  const reordered = parseStatement(JSON.stringify(Object.fromEntries(Object.entries(s).reverse()), null, 4));
+  assert.equal(await verifySignature(reordered, [issuer.address]), "valid");
+});
+
+test("signature: an edited resource, total or stored hash is caught", async () => {
+  const s = await issue();
+  assert.equal(await verifySignature({ ...s, lines: [line({ resource: "stock-brief" })] }, [issuer.address]), "invalid");
+  assert.equal(await verifySignature({ ...s, totals: { calls: 1, usd: 2 } }, [issuer.address]), "invalid");
+  const edited = { ...s, lines: [line({ resource: "stock-brief" })] };
+  edited.signature = { ...s.signature, sha256: statementDigest(edited) }; // a matching hash does not help
+  assert.equal(await verifySignature(edited, [issuer.address]), "invalid");
+});
+
+test("signature: someone else's key is invalid, a missing signature is unsigned", async () => {
+  const s = await issue();
+  assert.equal(await verifySignature(s), "invalid"); // not a Wafermap address
+  const { signature, ...bare } = s;
+  assert.equal(await verifySignature(bare, [issuer.address]), "unsigned");
+  assert.equal(await verifySignature({ ...bare, signature: { scheme: "other" } }, [issuer.address]), "invalid");
 });
